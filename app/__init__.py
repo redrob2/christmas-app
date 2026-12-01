@@ -171,6 +171,19 @@ def create_app(config_name='default'):
         return redirect(url_for('auth.setup'))
 
     @app.before_request
+    def learn_site_address():
+        """Email links need the public address; if nobody set it, learn it from an admin's visit"""
+        from flask import request
+        from flask_login import current_user
+        if request.endpoint in (None, 'static', 'healthz', 'pwa.service_worker', 'pwa.manifest'):
+            return
+        from app.utils import learn_public_address
+        try:
+            learn_public_address(request, current_user)
+        except Exception:
+            db.session.rollback()
+
+    @app.before_request
     def record_last_seen():
         """Remember when each person last used the app (for "Online now" on the admin pages)"""
         from flask import request

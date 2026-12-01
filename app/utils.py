@@ -95,6 +95,35 @@ def public_address_problem(base=None):
     return None
 
 
+def learn_public_address(request, user):
+    """No site address set (Admin -> Settings or PUBLIC_URL), so email links would point at
+    localhost: take it from an admin's own visit through the public address. Only admins
+    count, so nobody else can steer email links somewhere else. Returns the address saved."""
+    if current_app.config.get('_PUBLIC_ADDRESS_SETTLED') or not (user.is_authenticated and user.is_admin):
+        return None
+    from app.models import AppSettings
+    settings = AppSettings.query.first()
+    if settings is None:
+        return None
+    if settings.public_url or not public_address_problem():
+        current_app.config['_PUBLIC_ADDRESS_SETTLED'] = True   # an admin chose it, or it's fine
+        return None
+    host = (request.host or '').lower()
+    proto = (request.headers.get('X-Forwarded-Proto') or request.scheme or '').split(',')[0].strip().lower()
+    # A plain domain name with no port is behind the reverse proxy's https even if it didn't say so
+    scheme = 'https' if proto == 'https' or (':' not in host) else proto
+    if not re.match(r'^[a-z0-9.\-]+(:\d+)?$', host) or public_address_problem((scheme, host)):
+        return None   # a visit on the LAN address: keep waiting for one through the public address
+    from app import db
+    settings.public_url = f'{scheme}://{host}'
+    db.session.commit()
+    current_app.config['_PUBLIC_ADDRESS_SETTLED'] = True
+    from app.admin_tools import log_activity
+    log_activity('settings', f'Site address for email links set automatically to {settings.public_url}')
+    print(f"[links] site address set to {settings.public_url} from an admin's visit", flush=True)
+    return settings.public_url
+
+
 def get_external_url(endpoint, **values):
     """Generate an absolute URL for links in emails"""
     scheme, server_name = public_base()
